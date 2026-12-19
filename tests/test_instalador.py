@@ -35,8 +35,20 @@ if [[ $1 == plugin && $2 == enable ]]; then
 fi
 """
 FALSO_GENERICO = '#!/bin/bash\necho "{nombre} $*" >> "$K55_REGISTRO"\nexit 0\n'
+FALSO_SHELL = """#!/bin/bash
+echo "omarchy-shell $*" >> "$K55_REGISTRO"
+[[ -n ${K55_SHELL_MUERTO:-} ]] && exit 1
+if [[ $1 == shell && $2 == setPluginEnabled && $4 == false ]]; then
+  tmp="$(mktemp)"
+  jq --arg id "$3" '.bar.layout |= with_entries(.value |= map(select((type == "object" and .id == $id) | not)))' "$HOME/.config/omarchy/shell.json" > "$tmp"
+  cat "$tmp" > "$HOME/.config/omarchy/shell.json"
+  rm -f "$tmp"
+  echo ok
+fi
+exit 0
+"""
 FALSO_K55 = "#!/bin/bash\nexit 0\n"
-HERRAMIENTAS = ("bash", "env", "python3", "jq", "sed", "grep", "cat", "cp", "mkdir", "rm", "ln", "install", "find", "sleep", "date", "mktemp", "dirname", "readlink")
+HERRAMIENTAS = ("bash", "env", "python3", "jq", "sed", "grep", "cat", "cp", "mkdir", "rm", "ln", "install", "find", "sleep", "date", "mktemp", "dirname", "readlink", "chmod", "mv")
 
 
 class PruebasInstalador(unittest.TestCase):
@@ -49,8 +61,8 @@ class PruebasInstalador(unittest.TestCase):
         os.makedirs(self.falsos)
         open(self.registro, "w").close()
         self.fake("omarchy", FALSO_OMARCHY)
-        for nombre in ("omarchy-shell", "omarchy-menu"):
-            self.fake(nombre, FALSO_GENERICO.replace("{nombre}", nombre))
+        self.fake("omarchy-shell", FALSO_SHELL)
+        self.fake("omarchy-menu", FALSO_GENERICO.replace("{nombre}", "omarchy-menu"))
         self.herramientas = os.path.join(self.dir, "herramientas")
         os.makedirs(self.herramientas)
         for nombre in HERRAMIENTAS:
@@ -179,6 +191,34 @@ class PruebasInstalador(unittest.TestCase):
             self.assertFalse(os.path.lexists(self.ruta(sobra)), sobra)
         self.assertTrue(os.path.exists(self.ruta(".local/bin/k55")))
         self.assertIn("omarchy-shell shell setPluginEnabled migue.k55 false", self.llamadas())
+
+    def test_con_el_shell_en_marcha_solo_le_pide_desactivar_y_no_escribe_su_json(self):
+        self.correr("install.sh")
+        self.correr("uninstall.sh")
+        llamadas = self.llamadas()
+        self.assertIn("omarchy-shell shell setPluginEnabled migue.k55 false", llamadas)
+        self.assertNotIn("omarchy-shell shell reloadConfig", llamadas)
+
+    def test_sin_el_shell_edita_shell_json_de_forma_atomica_y_conserva_lo_demas(self):
+        self.correr("install.sh")
+        antes = os.stat(self.shell)
+        env = {**self.env, "K55_SHELL_MUERTO": "1"}
+        r = self.lanzar("uninstall.sh", env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        despues = os.stat(self.shell)
+        self.assertNotEqual(antes.st_ino, despues.st_ino)
+        self.assertEqual(stat.S_IMODE(despues.st_mode), stat.S_IMODE(antes.st_mode))
+        with open(self.shell) as f:
+            self.assertEqual(json.load(f), SHELL_ORIGINAL)
+        self.assertIn("omarchy-shell shell reloadConfig", self.llamadas())
+        sobras = [n for n in os.listdir(os.path.dirname(self.shell)) if n.startswith(".shell.json")]
+        self.assertEqual(sobras, [])
+
+    def test_shell_json_nunca_queda_vacio_ni_a_medias(self):
+        with open(os.path.join(RAIZ, "uninstall.sh")) as f:
+            texto = f.read()
+        self.assertNotIn('>"$SHELL_JSON"', texto)
+        self.assertNotIn('> "$SHELL_JSON"', texto)
 
     def test_desinstalar_sin_instalar_o_dos_veces_no_rompe_nada(self):
         self.correr("uninstall.sh")

@@ -20,17 +20,26 @@ done
 
 paso() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 
+en_barra() {
+  [[ -f $SHELL_JSON ]] && jq -e --arg id "$ID_WIDGET" '[.bar.layout[]?[]? | select(type == "object" and .id == $id)] | length > 0' "$SHELL_JSON" >/dev/null 2>&1
+}
+
 quitar_widget() {
   paso "Quitando el icono de la barra"
-  if [[ -f $SHELL_JSON ]] && jq -e --arg id "$ID_WIDGET" '[.bar.layout[]?[]? | select(type == "object" and .id == $id)] | length > 0' "$SHELL_JSON" >/dev/null 2>&1; then
-    local tmp
-    tmp="$(mktemp)"
-    jq --arg id "$ID_WIDGET" '.bar.layout |= with_entries(.value |= (if type == "array" then map(select((type == "object" and .id == $id) | not)) else . end))' "$SHELL_JSON" >"$tmp"
-    cat "$tmp" >"$SHELL_JSON"
-    rm -f "$tmp"
-    echo "   entrada eliminada de $SHELL_JSON"
-  fi
   omarchy-shell shell setPluginEnabled "$ID_WIDGET" false >/dev/null 2>&1 || true
+  sleep 1
+  if en_barra; then
+    local tmp
+    tmp="$(mktemp "$(dirname "$SHELL_JSON")/.shell.json.k55.XXXXXX")"
+    if jq --arg id "$ID_WIDGET" '.bar.layout |= with_entries(.value |= (if type == "array" then map(select((type == "object" and .id == $id) | not)) else . end))' "$SHELL_JSON" >"$tmp" &&
+      chmod --reference="$SHELL_JSON" "$tmp" && mv -f "$tmp" "$SHELL_JSON"; then
+      omarchy-shell shell reloadConfig >/dev/null 2>&1 || true
+      echo "   entrada eliminada de $SHELL_JSON"
+    else
+      rm -f "$tmp"
+      echo "AVISO: no pude editar $SHELL_JSON; quita $ID_WIDGET de la barra a mano" >&2
+    fi
+  fi
   rm -rf "${PLUGINS:?}/$ID_WIDGET"
   omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 }
